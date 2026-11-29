@@ -55,6 +55,8 @@ Owner-supplied photographs of the tested remote. The battery-side identification
 
 ## ESPHome example
 
+**Setting up another installation?** Follow the separate **[Add your own MEV300 or investigate a Titon remote](docs/adding-your-own-remote.md)** guide. It covers private capture inputs, receive-only diagnostics, feedback checks and deliberately enabling MEV300 control. Titon has a separate investigation route; it is not claimed to be supported by this controller.
+
 The example targets the **LilyGO T-Embed CC1101 / ESP32-S3 hardware configuration used during development**. Check the exact board revision, pin assignments, antenna switching and flash configuration before adapting it to other CC1101 boards. Sharing a radio chip does not establish wiring or RF-front-end compatibility.
 
 Repository layout:
