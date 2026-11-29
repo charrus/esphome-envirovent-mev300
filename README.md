@@ -33,6 +33,10 @@ The first interaction obtains a current-state-like reply; a further interaction 
 
 See **[docs/protocol.md](docs/protocol.md)** for framing, timing, CC1101 settings, evidence boundaries and remaining unknowns.
 
+## Original remote hardware
+
+Photo transcriptions of the tested remote identify an Atmel **ATtiny48** controller, an RF module marked apparently **MRF89XAM8A Rev. 1**, a **CR2032 3 V** battery, and a component-side PCB marked **`PCBARFTRANSUNI`, `ISSUE E`**. These identify one observed hardware revision, not a standard RF protocol or guaranteed compatibility with other remotes. See [hardware markings and interpretation limits](docs/protocol.md#original-remote-hardware) for the full non-identifying record.
+
 ## ESPHome example
 
 The example targets the **LilyGO T-Embed CC1101 / ESP32-S3 hardware configuration used during development**. Check the exact board revision, pin assignments, antenna switching and flash configuration before adapting it to other CC1101 boards. Sharing a radio chip does not establish wiring or RF-front-end compatibility.

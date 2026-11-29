@@ -4,6 +4,26 @@ Experimental documentation of the single-button wireless remote used with an Env
 
 This is an empirical implementation for one paired installation, not a complete protocol specification or universal replacement remote. Device-specific suffixes are masked below.
 
+## Original remote hardware
+
+The following identifiers were transcribed from owner-supplied photographs of the tested remote. They describe one hardware revision, not every MEV300 remote. The photographs themselves establish hardware markings, not RF packet semantics.
+
+| Item | Recorded marking / observation |
+| --- | --- |
+| Battery | CR2032, 3 V coin cell |
+| Battery-side board label | `PCBARFTRANSMI`; accompanying text `48/25 V3.6` |
+| Component-side PCB | `PCBARFTRANSUNI`, `ISSUE E` |
+| RF daughterboard | Marking appears to read `MRF89XAM8A`, `REV. 1`; Microchip logo and meandering PCB antenna |
+| Main microcontroller | Atmel `ATTINY48`, separate from the RF module |
+| Board option annotation | `IN FOR EF & IMPACT OUT FOR PIV-MIV OPTION` |
+| Front assembly connection | Ribbon connector marked `CN1` |
+
+`PCBARFTRANSMI` and `PCBARFTRANSUNI` are retained exactly as the two different supplied readings; they have not been silently normalized. The meaning of `48/25 V3.6` has not been established, so it is not presented as a decoded date or confirmed firmware version. Serial-like sticker values and chip manufacturing/traceability codes are deliberately omitted.
+
+The faceplate has droplet and service/spanner symbols, three fan symbols and multiple indicator windows. These markings do not establish additional RF commands or a third decoded speed. The ATtiny48 model and the apparent MRF89XA-family module narrow the hardware investigation, but do not identify a standard protocol, checksum, pairing method or encoder configuration. Likewise, the board's PIV/MIV option annotation is a shared-design clue, not proof of cross-model or cross-brand interoperability.
+
+For identification of another revision, record the front, non-identifying rear label information and, only if safely accessible, both sides of the **battery-powered remote**. There is no need to open the mains-powered ventilation unit. Redact serial numbers and other installation-specific identifiers before sharing photographs publicly.
+
 ## Radio and physical encoding
 
 | Parameter | Observation / working implementation |
@@ -84,6 +104,12 @@ Each normal command is bounded to four request frames, with a ten-second cooldow
 The controller normally returns to its 433 MHz bridge profile. Consequently, the displayed speed is **last confirmed**, not continuous fan telemetry. The ventilation unit runs continuously; no true Off command has been established.
 
 Both directions were physically confirmed using the diagnostic sequences. The production selector has passed host tests, full compilation, OTA and HA discovery, but its newly exposed command path had not yet received a separate live end-to-end test when these notes were prepared.
+
+## Manufacturer control context
+
+EnviroVent's [MEV300 technical data sheet](https://www.envirovent.com/media/ztjgbbar/env500-mev300-technical-data-sheet-v4.pdf) identifies `MEV300-W` and `MEV300FT-W` as wireless-remote variants. It specifies a **default 20-minute boost**, followed by a return to the commissioned trickle speed. This is manufacturer-documented operating behaviour, not an independently measured duration for the tested installation. It does not establish a timer field in the RF message, the owner of that timer, or the much shorter query/selection window. The ESPHome example does not implement a 20-minute return-to-slow timer.
+
+The [Titon PIV L3 guide](https://products.titon.com/wp-content/uploads/2025/03/Titon_PIV_L3_DO5619_Iss01.pdf) documents a comparable status-first / next-press speed-selection interface, with trickle, medium, high, boost and auto indications. These are Titon-specific documented labels, not additional decoded MEV300 states. S&P OZEO/Ecowatt products also have multiple RF-control variants; matching a case or product-family name is insufficient to select a decoder.
 
 ## Compatibility and remaining work
 
