@@ -37,6 +37,22 @@ See **[docs/protocol.md](docs/protocol.md)** for framing, timing, CC1101 setting
 
 Photo transcriptions of the tested remote identify an Atmel **ATtiny48** controller, an RF module marked apparently **MRF89XAM8A Rev. 1**, a **CR2032 3 V** battery, and a component-side PCB marked **`PCBARFTRANSUNI`, `ISSUE E`**. These identify one observed hardware revision, not a standard RF protocol or guaranteed compatibility with other remotes. See [hardware markings and interpretation limits](docs/protocol.md#original-remote-hardware) for the full non-identifying record.
 
+### Internal photographs
+
+Owner-supplied photographs of the tested remote. The battery-side identification sticker is redacted; image metadata has been removed from these published copies.
+
+**Component side — RF module and main PCB**
+
+<img src="docs/images/remote-pcb-components.jpg" alt="Remote component-side PCB with MRF89XAM8A RF module, PCB antenna and PCBARFTRANSUNI Issue E marking" width="600">
+
+**Main controller — Atmel ATtiny48**
+
+<img src="docs/images/remote-attiny48.jpg" alt="Close-up of the Atmel ATtiny48 controller on the remote PCB" width="420">
+
+**Battery side — identification sticker redacted**
+
+<img src="docs/images/remote-pcb-battery-redacted.jpg" alt="Remote battery-side PCB with CR2032 battery and the identification sticker fully covered" width="500">
+
 ## ESPHome example
 
 The example targets the **LilyGO T-Embed CC1101 / ESP32-S3 hardware configuration used during development**. Check the exact board revision, pin assignments, antenna switching and flash configuration before adapting it to other CC1101 boards. Sharing a radio chip does not establish wiring or RF-front-end compatibility.
