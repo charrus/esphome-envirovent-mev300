@@ -1,0 +1,84 @@
+# Copy examples/ and packages/ preserving their relative layout.
+esphome:
+  name: t-embed-cc1101-mev300
+  friendly_name: T-Embed CC1101 MEV300
+  min_version: 2026.10.1
+  comment: Sanitized example; requires your own captured request
+  on_boot:
+    priority: 1050
+    then:
+    - output.turn_on: lcd_cs
+    - output.turn_on: sd_cs
+    - output.turn_on: nrf_cs
+    - output.turn_off: nrf_ce
+    - output.turn_off: antenna_sw1
+    - output.turn_on: antenna_sw0
+    - output.turn_on: power_enable
+    - lambda: delay(10);
+esp32:
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+    advanced:
+      flash_chip: generic
+  variant: ESP32S3
+psram:
+  mode: octal
+  speed: 80MHz
+spi:
+  clk_pin: GPIO11
+  mosi_pin: GPIO9
+  miso_pin: GPIO10
+output:
+- platform: gpio
+  id: lcd_cs
+  pin:
+    number: GPIO41
+  setup_priority: 1100
+- platform: gpio
+  id: sd_cs
+  pin: GPIO13
+  setup_priority: 1100
+- platform: gpio
+  id: nrf_cs
+  pin: GPIO44
+  setup_priority: 1100
+- platform: gpio
+  id: nrf_ce
+  pin: GPIO43
+  setup_priority: 1100
+- platform: gpio
+  id: antenna_sw1
+  pin: GPIO47
+  setup_priority: 1100
+- platform: gpio
+  id: antenna_sw0
+  pin: GPIO48
+  setup_priority: 1100
+- platform: gpio
+  id: power_enable
+  pin: GPIO15
+  setup_priority: 1100
+cc1101:
+  id: radio
+  cs_pin: GPIO12
+  frequency: 868.274769MHz
+  modulation_type: 2-FSK
+  symbol_rate: 2409.64
+  fsk_deviation: 100kHz
+  filter_bandwidth: 325kHz
+  manchester: false
+  output_power: 0
+logger:
+  level: INFO
+api:
+  encryption:
+    key: !secret 'api_encryption_key'
+ota:
+- platform: esphome
+  password: !secret 'ota_password'
+wifi:
+  ssid: !secret 'wifi_ssid'
+  password: !secret 'wifi_password'
+packages:
+  mev300: !include ../packages/envirovent-mev300.yaml

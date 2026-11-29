@@ -1,0 +1,579 @@
+# Dedicated MEV300 candidate receiver and opt-in bounded controller.
+# A suffix is an empirical filter, NOT a proven pairing ID; CRC is unknown.
+# Provide your own original full request capture; do not edit address fields.
+globals:
+- id: envirovent_radio_active
+  type: bool
+  restore_value: false
+  initial_value: 'true'
+- id: envirovent_tx_requested
+  initial_value: 'false'
+  restore_value: false
+  type: bool
+- id: envirovent_until_ms
+  initial_value: '0'
+  restore_value: false
+  type: uint32_t
+- id: rf_requested_frequency
+  initial_value: 433920000.0f
+  restore_value: false
+  type: float
+- id: rf_tx_busy
+  initial_value: 'false'
+  restore_value: false
+  type: bool
+- id: envirovent_test_last_ms
+  type: uint32_t
+  restore_value: false
+  initial_value: '0'
+- id: envirovent_test_count
+  type: uint32_t
+  restore_value: false
+  initial_value: '0'
+- id: envirovent_sync_diag
+  type: bool
+  restore_value: false
+  initial_value: 'false'
+- id: envirovent_diag_request_us
+  type: uint32_t
+  restore_value: false
+  initial_value: '0'
+- id: envirovent_diag_tx_ready_us
+  type: uint32_t
+  restore_value: false
+  initial_value: '0'
+- id: envirovent_diag_complete_us
+  type: uint32_t
+  restore_value: false
+  initial_value: '0'
+- id: envirovent_diag_rx_ready_us
+  type: uint32_t
+  restore_value: false
+  initial_value: '0'
+- id: envirovent_request_pending
+  type: bool
+  restore_value: false
+  initial_value: 'false'
+- id: envirovent_request_at_ms
+  type: uint32_t
+  restore_value: false
+  initial_value: '0'
+- id: envirovent_train_active
+  type: bool
+  restore_value: false
+  initial_value: 'false'
+- id: envirovent_train_got_reply
+  type: bool
+  restore_value: false
+  initial_value: 'false'
+- id: envirovent_train_first_ready_us
+  type: uint32_t
+  restore_value: false
+  initial_value: '0'
+- id: envirovent_train_frames
+  type: uint32_t
+  restore_value: false
+  initial_value: '0'
+- id: envirovent_selection_active
+  type: bool
+  restore_value: false
+  initial_value: 'false'
+- id: envirovent_selection_phase
+  type: uint32_t
+  restore_value: false
+  initial_value: '0'
+- id: envirovent_selection_query_state
+  type: uint32_t
+  restore_value: false
+  initial_value: '0'
+- id: envirovent_selection_reply_state
+  type: uint32_t
+  restore_value: false
+  initial_value: '0'
+- id: envirovent_selection_query_reply_us
+  type: uint32_t
+  restore_value: false
+  initial_value: '0'
+- id: envirovent_selection_start_count
+  type: uint32_t
+  restore_value: false
+  initial_value: '0'
+- id: mev_expected_suffix
+  type: uint32_t
+  restore_value: false
+  initial_value: !secret mev_expected_suffix
+- id: mev_request_pulses
+  type: std::vector<int32_t>
+  restore_value: false
+  initial_value: !secret mev_request_pulses
+text_sensor:
+- platform: template
+  name: EnviroVent last RF observation
+  id: envirovent_last_observation
+  update_interval: never
+- platform: template
+  id: envirovent_control_result
+  name: Fan command result
+  update_interval: never
+script:
+- id: set_rf_profile
+  mode: single
+  parameters:
+    fan: bool
+    frequency_hz: float
+  then:
+  - lambda: |
+      id(radio).set_idle();
+      id(antenna_sw0).turn_on();
+      id(antenna_sw1).turn_off();
+      id(radio).set_modulation_type(cc1101::Modulation::MODULATION_2_FSK);
+      id(radio).set_symbol_rate(2409.64f);
+      id(radio).set_fsk_deviation(100000.0f);
+      id(radio).set_filter_bandwidth(325000.0f);
+      id(radio).set_manchester(false);
+      id(radio).set_frequency(868274769.0f);
+      id(radio).begin_rx();
+      id(envirovent_radio_active) = true;
+- id: envirovent_set_speed
+  mode: single
+  parameters:
+    target: int
+  then:
+  - if:
+      condition:
+        lambda: |-
+          const auto &pulses = id(mev_request_pulses);
+          if (!${mev_commands_enabled} || id(mev_expected_suffix) == 0U || id(mev_expected_suffix) > 0xFFFFFU || pulses.size() < 80U || pulses.size() > 512U) return false;
+          uint32_t duration = 0;
+          for (size_t i = 0; i < pulses.size(); ++i) {
+            const int32_t pulse = pulses[i];
+            if (pulse == 0 || pulse < -2000 || pulse > 2000 || (i == 0 && pulse < 0)) return false;
+            if (i > 0 && ((pulse > 0) == (pulses[i-1] > 0))) return false;
+            duration += uint32_t(pulse > 0 ? pulse : -pulse);
+          }
+          if (duration < 40000U || duration > 300000U) return false;
+          return (target == 1 || target == 2) && !id(rf_tx_busy) && !id(envirovent_train_active) && !id(envirovent_selection_active) && uint32_t(millis() - id(envirovent_test_last_ms)) >= 10000U;
+      then:
+      - lambda: |-
+          id(envirovent_selection_active) = true;
+          id(envirovent_selection_phase) = 1U;
+          id(envirovent_selection_query_state) = 0U;
+          id(envirovent_selection_reply_state) = 0U;
+          id(envirovent_selection_query_reply_us) = 0U;
+          id(envirovent_selection_start_count) = id(envirovent_test_count);
+          ESP_LOGW("envirovent_select", "SELECTION query then one interaction; at most 4 frames, strict opposite-target reply required");
+          id(envirovent_control_result).publish_state("Unconfirmed: command in progress");
+      - lambda: |-
+          id(envirovent_train_active) = true;
+          id(envirovent_train_got_reply) = false;
+          id(envirovent_train_frames) = 0U;
+          id(envirovent_train_first_ready_us) = 0U;
+          ESP_LOGW("envirovent_train", "TRAIN started: at most 2 separate requests, stop second on reply");
+      - lambda: |
+          id(envirovent_test_last_ms) = millis();
+          id(envirovent_test_count)++;
+          id(envirovent_tx_requested) = true;
+          id(rf_requested_frequency) = 868274769.0f;
+          ESP_LOGW("envirovent_test", "Train request attempt %u; no automatic retry", (unsigned) id(envirovent_test_count));
+          id(envirovent_sync_diag) = true;
+          id(rf_tx).set_non_blocking(false);
+          id(envirovent_diag_request_us) = micros();
+          id(envirovent_request_pending) = false;
+      - remote_transmitter.transmit_raw:
+          transmitter_id: rf_tx
+          carrier_frequency: 0Hz
+          code: !lambda |-
+            return id(mev_request_pulses);
+          repeat:
+            times: 1
+            wait_time: 0us
+      - delay: !lambda |-
+          const int32_t preparation_us = int32_t(id(envirovent_diag_tx_ready_us) - id(envirovent_diag_request_us));
+          const int32_t remaining_us = int32_t(id(envirovent_train_first_ready_us) + 315000U - micros()) - preparation_us;
+          return remaining_us > 0 ? uint32_t(remaining_us / 1000) : 0U;
+      - if:
+          condition:
+            lambda: return id(envirovent_train_active) && !id(envirovent_train_got_reply) && !id(rf_tx_busy)
+              && id(envirovent_radio_active) && uint32_t(id(envirovent_test_count) - id(envirovent_selection_start_count))
+              < 4U && id(envirovent_train_first_ready_us) != 0U && uint32_t(micros() - id(envirovent_train_first_ready_us))
+              >= 260000U && uint32_t(micros() - id(envirovent_train_first_ready_us)) < 360000U;
+          then:
+          - lambda: |
+              id(envirovent_test_last_ms) = millis();
+              id(envirovent_test_count)++;
+              id(envirovent_tx_requested) = true;
+              id(rf_requested_frequency) = 868274769.0f;
+              ESP_LOGW("envirovent_test", "Train request attempt %u; no automatic retry", (unsigned) id(envirovent_test_count));
+              id(envirovent_sync_diag) = true;
+              id(rf_tx).set_non_blocking(false);
+              id(envirovent_diag_request_us) = micros();
+              id(envirovent_request_pending) = false;
+          - remote_transmitter.transmit_raw:
+              transmitter_id: rf_tx
+              carrier_frequency: 0Hz
+              code: !lambda |-
+                return id(mev_request_pulses);
+              repeat:
+                times: 1
+                wait_time: 0us
+          else:
+          - lambda: 'ESP_LOGI("envirovent_train", "TRAIN second cancelled: reply=%d busy=%d fan_profile=%d",
+              id(envirovent_train_got_reply), id(rf_tx_busy), id(envirovent_radio_active));'
+      - delay: 350ms
+      - lambda: |-
+          id(envirovent_train_active) = false;
+          ESP_LOGI("envirovent_train", "TRAIN finished frames=%u candidate_reply=%d; no automatic retry", (unsigned) id(envirovent_train_frames), id(envirovent_train_got_reply));
+      - if:
+          condition:
+            lambda: return id(envirovent_selection_query_state) == uint32_t(3 - target) && id(envirovent_selection_query_reply_us)
+              != 0U && !id(rf_tx_busy) && id(envirovent_radio_active) && uint32_t(id(envirovent_test_count)
+              - id(envirovent_selection_start_count)) <= 2U;
+          then:
+          - delay: !lambda |-
+              const int32_t preparation_us = int32_t(id(envirovent_diag_tx_ready_us) - id(envirovent_diag_request_us));
+              const int32_t remaining_us = int32_t(id(envirovent_selection_query_reply_us) + 750000U - micros()) - preparation_us;
+              return remaining_us > 0 ? uint32_t(remaining_us / 1000) : 0U;
+          - if:
+              condition:
+                lambda: return id(envirovent_selection_query_state) == uint32_t(3 - target) && !id(rf_tx_busy)
+                  && id(envirovent_radio_active) && uint32_t(id(envirovent_test_count) - id(envirovent_selection_start_count))
+                  <= 2U && uint32_t(micros() - id(envirovent_selection_query_reply_us)) >= 600000U &&
+                  uint32_t(micros() - id(envirovent_selection_query_reply_us)) < 950000U;
+              then:
+              - lambda: |-
+                  id(envirovent_selection_phase) = 2U;
+                  id(envirovent_selection_reply_state) = 0U;
+                  ESP_LOGW("envirovent_select", "SELECTION second interaction query_reply_age_us=%u production target selected", (unsigned)(micros() - id(envirovent_selection_query_reply_us)));
+              - lambda: |-
+                  id(envirovent_train_active) = true;
+                  id(envirovent_train_got_reply) = false;
+                  id(envirovent_train_frames) = 0U;
+                  id(envirovent_train_first_ready_us) = 0U;
+                  ESP_LOGW("envirovent_train", "TRAIN started: at most 2 separate requests, stop second on reply");
+              - lambda: |
+                  id(envirovent_test_last_ms) = millis();
+                  id(envirovent_test_count)++;
+                  id(envirovent_tx_requested) = true;
+                  id(rf_requested_frequency) = 868274769.0f;
+                  ESP_LOGW("envirovent_test", "Train request attempt %u; no automatic retry", (unsigned) id(envirovent_test_count));
+                  id(envirovent_sync_diag) = true;
+                  id(rf_tx).set_non_blocking(false);
+                  id(envirovent_diag_request_us) = micros();
+                  id(envirovent_request_pending) = false;
+              - remote_transmitter.transmit_raw:
+                  transmitter_id: rf_tx
+                  carrier_frequency: 0Hz
+                  code: !lambda |-
+                    return id(mev_request_pulses);
+                  repeat:
+                    times: 1
+                    wait_time: 0us
+              - delay: !lambda |-
+                  const int32_t preparation_us = int32_t(id(envirovent_diag_tx_ready_us) - id(envirovent_diag_request_us));
+                  const int32_t remaining_us = int32_t(id(envirovent_train_first_ready_us) + 315000U - micros()) - preparation_us;
+                  return remaining_us > 0 ? uint32_t(remaining_us / 1000) : 0U;
+              - if:
+                  condition:
+                    lambda: return id(envirovent_train_active) && !id(envirovent_train_got_reply) && !id(rf_tx_busy)
+                      && id(envirovent_radio_active) && uint32_t(id(envirovent_test_count) - id(envirovent_selection_start_count))
+                      < 4U && id(envirovent_train_first_ready_us) != 0U && uint32_t(micros() - id(envirovent_train_first_ready_us))
+                      >= 260000U && uint32_t(micros() - id(envirovent_train_first_ready_us)) < 360000U;
+                  then:
+                  - lambda: |
+                      id(envirovent_test_last_ms) = millis();
+                      id(envirovent_test_count)++;
+                      id(envirovent_tx_requested) = true;
+                      id(rf_requested_frequency) = 868274769.0f;
+                      ESP_LOGW("envirovent_test", "Train request attempt %u; no automatic retry", (unsigned) id(envirovent_test_count));
+                      id(envirovent_sync_diag) = true;
+                      id(rf_tx).set_non_blocking(false);
+                      id(envirovent_diag_request_us) = micros();
+                      id(envirovent_request_pending) = false;
+                  - remote_transmitter.transmit_raw:
+                      transmitter_id: rf_tx
+                      carrier_frequency: 0Hz
+                      code: !lambda |-
+                        return id(mev_request_pulses);
+                      repeat:
+                        times: 1
+                        wait_time: 0us
+                  else:
+                  - lambda: 'ESP_LOGI("envirovent_train", "TRAIN second cancelled: reply=%d busy=%d fan_profile=%d",
+                      id(envirovent_train_got_reply), id(rf_tx_busy), id(envirovent_radio_active));'
+              - delay: 350ms
+              - lambda: |-
+                  id(envirovent_train_active) = false;
+                  ESP_LOGI("envirovent_train", "TRAIN finished frames=%u candidate_reply=%d; no automatic retry", (unsigned) id(envirovent_train_frames), id(envirovent_train_got_reply));
+              else:
+              - logger.log:
+                  level: WARN
+                  format: 'SELECTION aborted before second interaction: late, busy, radio changed or budget'
+          else:
+          - logger.log:
+              level: WARN
+              format: 'SELECTION aborted: no strict opposite-target query reply; no second interaction'
+      - lambda: |-
+          const bool confirmed = id(envirovent_selection_query_state) == uint32_t(target) ||
+            (id(envirovent_selection_phase) == 2U && id(envirovent_selection_reply_state) == uint32_t(target));
+          id(envirovent_control_result).publish_state(confirmed ? (target == 1 ? "Confirmed Slow" : "Confirmed Boost") : "Unconfirmed: no strict target reply");
+          id(envirovent_test_last_ms) = millis();
+          id(envirovent_selection_active) = false;
+          id(envirovent_selection_phase) = 0U;
+      else:
+      - lambda: 'id(envirovent_control_result).publish_state("Blocked: disabled, capture/suffix invalid,
+          busy or cooldown");'
+select:
+- platform: template
+  id: envirovent_fan_speed
+  name: Last-confirmed fan speed
+  options:
+  - Slow
+  - Boost
+  lambda: return {};
+  update_interval: never
+  set_action:
+  - script.execute:
+      id: envirovent_set_speed
+      target: !lambda 'return x == "Slow" ? 1 : (x == "Boost" ? 2 : 0);'
+substitutions:
+  mev_commands_enabled: "false"
+remote_receiver:
+- id: rf_rx
+  pin: GPIO38
+  rmt_symbols: 96
+  filter: 50us
+  idle: 10ms
+  buffer_size: 8kb
+  on_raw:
+    then:
+    - lambda: |
+        if (id(envirovent_radio_active)) {
+          auto decode_fan = [&](const std::vector<int32_t>& raw, uint64_t& word) -> int {
+            // Empirical Manchester matcher; neither CRC nor byte alignment is verified.
+            // Original unmodified-width path is tried first. A bounded lead-in estimate
+            // may correct receiver duty distortion, without changing paired pulse periods.
+            auto decode_from = [&](size_t first, int32_t duty_bias, size_t max_pulses) -> int {
+              std::vector<uint8_t> chips;
+              chips.reserve(512);
+              for (size_t i = first; i < raw.size() && i - first < max_pulses; ++i) {
+                const int32_t pulse = raw[i];
+                const int32_t width = (pulse > 0 ? pulse : -pulse) + (pulse > 0 ? duty_bias : -duty_bias);
+                const int count = (width + 207) / 415;
+                const int error = width - count * 415;
+                if ((count != 1 && count != 2) || error < -140 || error > 140) {
+                  chips.push_back(2);
+                } else {
+                  for (int k = 0; k < count; ++k) chips.push_back(pulse > 0 ? 1 : 0);
+                }
+                if (chips.size() > 1024) return 0;
+              }
+              for (size_t start = 0; start + 151 <= chips.size(); ++start) {
+                for (int inverse = 0; inverse < 2; ++inverse) {
+                  bool valid = true;
+                  for (size_t j = 0; j < 48; ++j) {
+                    if (chips[start+j] > 1 || (chips[start+j] ^ inverse) != int((j / 2) & 1U)) { valid = false; break; }
+                  }
+                  if (!valid) continue;
+                  uint64_t candidate = 0;
+                  for (size_t bit = 0; bit < 52; ++bit) {
+                    const uint8_t a = chips[start+47+bit*2];
+                    const uint8_t b = chips[start+48+bit*2];
+                    if (a > 1 || b > 1 || a == b) { valid = false; break; }
+                    candidate = (candidate << 1) | ((a ^ inverse) == 0 ? 1U : 0U);
+                  }
+                  if (!valid || (candidate >> 36) != 0x00FF || (candidate & 0xFFFFF) != id(mev_expected_suffix)) continue;
+                  const unsigned state = (candidate >> 20) & 0xFF;
+                  const unsigned field_a = (candidate >> 28) & 0xFF;
+                  if (state == 0 && field_a == 4) { word = candidate; return -1; }
+                  if (state == 1 || state == 2) { word = candidate; return int(state); }
+                }
+              }
+              return 0;
+            };
+            const int original = decode_from(0, 0, raw.size());
+            if (original != 0) return original;
+            // Infer bias only from 24 alternating two-chip pulses, not payload fitting.
+            for (size_t first = 0; first + 24 <= raw.size(); ++first) {
+              int32_t positive_sum = 0, negative_sum = 0;
+              unsigned positives = 0, negatives = 0;
+              bool valid = true;
+              for (size_t j = 0; j < 24; ++j) {
+                const int32_t pulse = raw[first+j];
+                const int32_t width = pulse > 0 ? pulse : -pulse;
+                if (width < 600 || width > 1060 || (j > 0 && (pulse > 0) == (raw[first+j-1] > 0))) { valid = false; break; }
+                if (pulse > 0) { positive_sum += width; ++positives; }
+                else { negative_sum += width; ++negatives; }
+              }
+              if (!valid || positives != 12 || negatives != 12) continue;
+              const int32_t pair_period = (positive_sum + negative_sum) / 12;
+              const int32_t bias = (negative_sum - positive_sum) / 24;
+              if (pair_period < 1560 || pair_period > 1760 || bias < -180 || bias > 180) continue;
+              for (size_t j = 0; j < 24; ++j) {
+                const int32_t pulse = raw[first+j];
+                const int32_t width = (pulse > 0 ? pulse : -pulse) + (pulse > 0 ? bias : -bias);
+                if (width < 740 || width > 920) { valid = false; break; }
+                if (j % 2 == 0) {
+                  const int32_t next = raw[first+j+1];
+                  const int32_t pair = (pulse > 0 ? pulse : -pulse) + (next > 0 ? next : -next);
+                  if (pair < 1560 || pair > 1760) { valid = false; break; }
+                }
+              }
+              if (!valid) continue;
+              const int corrected = decode_from(first, bias, 160);
+              if (corrected != 0) return corrected;
+            }
+            return 0;
+          };
+          auto decode_partial = [&](const std::vector<int32_t>& raw, uint64_t& word, bool recent_request) -> int {
+            // Diagnostic partial-preamble reply recognition. Not CRC verified.
+            // Caller must establish a short, request-correlated time window.
+            if (!recent_request || raw.size() > 2048) return 0;
+            std::vector<uint8_t> chips;
+            std::vector<size_t> origin;
+            chips.reserve(512); origin.reserve(512);
+            for (size_t i = 0; i < raw.size(); ++i) {
+              const int32_t width = raw[i] > 0 ? raw[i] : -raw[i];
+              const int n = (width + 207) / 415;
+              if ((n != 1 && n != 2) || width - n*415 < -140 || width - n*415 > 140) {
+                chips.push_back(2); origin.push_back(i);
+              } else {
+                for (int k = 0; k < n; ++k) { chips.push_back(raw[i] > 0 ? 1 : 0); origin.push_back(i); }
+              }
+              if (chips.size() > 1024) return 0;
+            }
+            for (size_t start = 0; start + 104 <= chips.size(); ++start) {
+              for (int inverse = 0; inverse < 2; ++inverse) {
+                uint64_t candidate = 0;
+                bool valid = true;
+                for (size_t bit = 0; bit < 52; ++bit) {
+                  const uint8_t a = chips[start+2*bit], b = chips[start+2*bit+1];
+                  if (a > 1 || b > 1 || a == b) { valid = false; break; }
+                  candidate = (candidate << 1) | ((a ^ inverse) == 0 ? 1U : 0U);
+                  if (bit == 15 && candidate != 0x00FF) { valid = false; break; }
+                }
+                const unsigned state = (candidate >> 20) & 0xFF;
+                if (!valid || (candidate & 0xFFFFF) != id(mev_expected_suffix) || (state != 1 && state != 2)) continue;
+                // Require 12 real, balanced lead-in runs close to the intact payload.
+                // Never fill a missing chip or reconstruct a corrupted preamble.
+                const size_t first_payload_pulse = origin[start];
+                const size_t earliest = first_payload_pulse > 64 ? first_payload_pulse - 64 : 0;
+                for (size_t p = earliest; p + 12 <= first_payload_pulse; ++p) {
+                  bool lead_ok = true;
+                  int32_t positive = 0, negative = 0;
+                  unsigned positives = 0, negatives = 0;
+                  for (size_t j = 0; j < 12; ++j) {
+                    const int32_t pulse = raw[p+j], width = pulse > 0 ? pulse : -pulse;
+                    if (width < 600 || width > 1060 || (j > 0 && (pulse > 0) == (raw[p+j-1] > 0))) { lead_ok = false; break; }
+                    if (pulse > 0) { positive += width; ++positives; }
+                    else { negative += width; ++negatives; }
+                    if (j % 2 == 1) {
+                      const int32_t previous = raw[p+j-1] > 0 ? raw[p+j-1] : -raw[p+j-1];
+                      if (width + previous < 1560 || width + previous > 1760) { lead_ok = false; break; }
+                    }
+                  }
+                  if (!lead_ok || positives != 6 || negatives != 6) continue;
+                  const int32_t bias = (negative-positive)/12;
+                  if (bias < -180 || bias > 180) continue;
+                  int32_t gap_us = 0;
+                  for (size_t j = p+12; j < first_payload_pulse; ++j) {
+                    const int32_t width = raw[j] > 0 ? raw[j] : -raw[j];
+                    if (width > 6000) { lead_ok = false; break; }
+                    gap_us += width;
+                    if (gap_us > 8000) { lead_ok = false; break; }
+                  }
+                  if (lead_ok) { word = candidate; return int(state); }
+                }
+              }
+            }
+            return 0;
+          };
+          uint64_t word = 0;
+          int state = decode_fan(x, word);
+          bool partial_reply = false;
+          const bool recent_request = id(envirovent_request_pending) && uint32_t(millis() - id(envirovent_request_at_ms)) <= 300U;
+          if (state == 0 && recent_request) {
+            state = decode_partial(x, word, true);
+            partial_reply = state > 0;
+          }
+          if (state == -1) {
+            id(envirovent_request_at_ms) = millis();
+            id(envirovent_request_pending) = true;
+          } else if (state > 0) {
+            id(envirovent_request_pending) = false;
+            if (id(envirovent_train_active)) id(envirovent_train_got_reply) = true;
+            // Last-confirmed speed only, RF candidate, not continuous physical speed measurement.
+            if (!partial_reply && (state == 1 || state == 2))
+              id(envirovent_fan_speed).publish_state(state == 1 ? "Slow" : "Boost");
+            if (id(envirovent_selection_active) && !partial_reply) {
+              if (id(envirovent_selection_phase) == 1U && id(envirovent_selection_query_state) == 0U) {
+                id(envirovent_selection_query_state) = uint32_t(state);
+                id(envirovent_selection_query_reply_us) = micros();
+                ESP_LOGI("envirovent_select", "SELECTION strict query reply state=%d", state);
+              } else if (id(envirovent_selection_phase) == 2U) {
+                id(envirovent_selection_reply_state) = uint32_t(state);
+                ESP_LOGI("envirovent_select", "SELECTION strict selection reply state=%d", state);
+              }
+            }
+          }
+          if (state != 0) {
+            if (partial_reply) ESP_LOGI("envirovent", "Partial reply frame=%013llX state=%d (request-gated; CRC unknown)", (unsigned long long) word, state);
+            else ESP_LOGI("envirovent", "Candidate frame=%013llX state=%d (CRC unknown)", (unsigned long long) word, state);
+            if (state == 1) id(envirovent_last_observation).publish_state(partial_reply ? "Low (partial RF candidate)" : "Low (RF candidate)");
+            if (state == 2) id(envirovent_last_observation).publish_state(partial_reply ? "Speed 2 / full (partial RF candidate)" : "Speed 2 / full (RF candidate)");
+          }
+          return;
+        }
+remote_transmitter:
+- id: rf_tx
+  pin: GPIO3
+  carrier_duty_percent: 100%
+  rmt_symbols: 96
+  non_blocking: true
+  on_transmit:
+    then:
+    - lambda: |-
+        id(rf_tx_busy) = true;
+        id(set_rf_profile).execute(id(envirovent_tx_requested), id(rf_requested_frequency));
+        if (id(envirovent_sync_diag)) {
+          // Async TX input is sampled at 8x this rate; GPIO timing is unchanged.
+          id(radio).set_symbol_rate(40000.0f);
+          // Preload the captured first HIGH tone while the radio is still in RX.
+          id(rf_tx).digital_write(true);
+        }
+        id(radio).begin_tx();
+        if (id(envirovent_sync_diag)) id(envirovent_diag_tx_ready_us) = micros();
+        if (id(envirovent_train_active)) {
+          if (id(envirovent_train_frames) == 0U) id(envirovent_train_first_ready_us) = id(envirovent_diag_tx_ready_us);
+          id(envirovent_train_frames)++;
+        }
+  on_complete:
+    then:
+    - lambda: |
+        const bool diagnostic = id(envirovent_sync_diag);
+        if (diagnostic) id(envirovent_diag_complete_us) = micros();
+        if (diagnostic) {
+          id(radio).set_idle();
+          id(radio).set_symbol_rate(2409.64f);
+        }
+        id(radio).begin_rx();
+        if (diagnostic) id(envirovent_diag_rx_ready_us) = micros();
+        if (diagnostic) {
+          id(envirovent_request_at_ms) = millis();
+          id(envirovent_request_pending) = true;
+        }
+        id(rf_tx_busy) = false;
+        if (id(envirovent_radio_active)) id(envirovent_until_ms) = millis() + 1500U;
+        id(envirovent_tx_requested) = false;
+        id(rf_requested_frequency) = 433920000.0f;
+        if (diagnostic) {
+          id(rf_tx).set_non_blocking(true);
+          id(envirovent_sync_diag) = false;
+          ESP_LOGI("envirovent_timing", "DIAG prepare_to_tx_ready_us=%u tx_ready_to_complete_us=%u complete_to_rx_return_us=%u blocking=1 preload=HIGH tx_sample_baud=40000 rx_baud=2409.64",
+            (unsigned)(id(envirovent_diag_tx_ready_us) - id(envirovent_diag_request_us)),
+            (unsigned)(id(envirovent_diag_complete_us) - id(envirovent_diag_tx_ready_us)),
+            (unsigned)(id(envirovent_diag_rx_ready_us) - id(envirovent_diag_complete_us)));
+        }
+
+        if (id(envirovent_train_active)) ESP_LOGI("envirovent_train", "TRAIN frame=%u tx_ready_gap_us=%u RX returned", (unsigned) id(envirovent_train_frames), (unsigned)(id(envirovent_diag_tx_ready_us) - id(envirovent_train_first_ready_us)));
+
+        if (id(envirovent_selection_active) && id(envirovent_selection_phase) == 2U && id(envirovent_train_frames) == 1U) ESP_LOGI("envirovent_select", "SELECTION query_to_select_tx_ready_us=%u", (unsigned)(id(envirovent_diag_tx_ready_us) - id(envirovent_selection_query_reply_us)));

@@ -1,0 +1,15 @@
+.esphome/
+**/.esphome/
+**/secrets.yaml
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+dist/
+*.c64
+*.cf32
+*.sigmf-data
+*.sigmf-meta
+.env
+*.log

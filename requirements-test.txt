@@ -1,0 +1,3 @@
+# ESPHome also supplies PyYAML. Host callback checks require g++ on PATH.
+esphome==2026.10.1
+PyYAML==6.0.3
