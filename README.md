@@ -2,6 +2,10 @@
 
 Experimental RF protocol notes and an ESPHome/CC1101 example for the **single-button EnviroVent MEV300 wireless remote**.
 
+<img src="docs/images/envirovent-mev300-remote.jpg" alt="EnviroVent wireless remote with a central button and multiple status LEDs" width="420">
+
+*EnviroVent single-button wireless remote.*
+
 ## Status
 
 Computer-generated transactions have physically switched one paired MEV300 **low → speed 2/boost → low**, with corresponding decoded RF replies. The private working implementation uses a native Home Assistant speed selector and command-result sensor.
